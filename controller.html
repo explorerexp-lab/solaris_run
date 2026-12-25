@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solaris Run Controller</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 36rem; padding: 1rem; background: #100b21; color: #fff; font: 1rem system-ui; }
+  h1 { margin-bottom: .25rem; }
+  #status { color: #aaf6ef; }
+  #controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  button { min-height: 5rem; border: 1px solid #5fece0; border-radius: .65rem; background: #251c40; color: white; font: bold 1rem system-ui; touch-action: none; user-select: none; }
+  button[data-held="true"], button:active { background: #5fece0; color: #100b21; }
+</style>
+<h1 id="role">Solaris Run Controller</h1>
+<p id="status" role="status">Connecting…</p>
+<div id="controls"></div>
+<script>
+const role = new URLSearchParams(location.search).get('role');
+const token = location.hash.slice(1);
+const layouts = {
+  pilot: [['up', 'Up', 2], ['left', 'Left', 1], ['down', 'Down', 2], ['right', 'Right', 3], ['roll', 'Roll', 2]],
+  gunner: [['fire', 'Fire', 1], ['missile', 'Missile', 2], ['nova', 'Nova', 3]],
+};
+const status = document.querySelector('#status');
+const controls = document.querySelector('#controls');
+const actions = ['roll', 'missile', 'nova'];
+const state = {};
+
+if (!Object.hasOwn(layouts, role) || !token) {
+  status.textContent = 'Open a pairing link printed by the game host.';
+} else {
+  document.querySelector('#role').textContent = role === 'pilot' ? 'Pilot console' : 'Gunner console';
+  for (const [key, label, column] of layouts[role]) {
+    state[key] = 0;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.style.gridColumn = column;
+    controls.append(button);
+    if (actions.includes(key)) {
+      button.addEventListener('click', () => { state[key]++; });
+      continue;
+    }
+    const release = () => {
+      state[key] = 0;
+      button.dataset.held = 'false';
+    };
+    button.addEventListener('pointerdown', event => {
+      button.setPointerCapture(event.pointerId);
+      state[key] = 1;
+      button.dataset.held = 'true';
+    });
+    button.addEventListener('lostpointercapture', release);
+    button.addEventListener('blur', release);
+    button.addEventListener('keydown', event => {
+      if (event.code === 'Space' || event.code === 'Enter') state[key] = 1;
+    });
+    button.addEventListener('keyup', release);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) release();
+    });
+  }
+  const endpoint = '/inputs?' + new URLSearchParams({ role, token });
+  async function send() {
+    try {
+      const result = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+        signal: AbortSignal.timeout(400),
+      });
+      status.textContent = result.ok ? 'Connected. Watch the host screen.' : 'Pairing failed. Check your link.';
+    } catch {
+      status.textContent = 'Connection lost. Reconnecting…';
+    }
+    setTimeout(send, 40);
+  }
+  send();
+}
+</script>

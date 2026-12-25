@@ -187,7 +187,7 @@ body.nocrt #scanlines{opacity:0}
   <div id="spdVal">560</div>
   <div id="spdUnit">km/h · overdrive grid</div>
   <div id="badges">
-    <span class="btag" id="feverBadge">FEVER x2 SCORE</span>
+    <span class="btag" id="feverBadge">FEVER ×1.5 SCORE</span>
     <span class="btag" id="ocBadge">OVERCLOCK 3X</span>
   </div>
   <div class="keys">
@@ -267,13 +267,13 @@ body.nocrt #scanlines{opacity:0}
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="vendor/three-r128.min.js"></script>
 <script>
 (function(){
 'use strict';
 const $=id=>document.getElementById(id);
 if(typeof THREE==='undefined'){
-  $('cardStart').innerHTML='<h1>Three.js Needed</h1><p class="sub">Connect to the internet to load Three.js (r128) and refresh the page.</p>';
+  $('cardStart').innerHTML='<h1>Three.js Needed</h1><p class="sub">Keep the vendor folder alongside index.html and reload the page.</p>';
   return;
 }
 
@@ -755,13 +755,13 @@ const G={
   tutDone:loadLS('solaris_run89_tut','0')==='1',
   tutStep:0, tutProg:0, tutSpawned:false,
   combo:1, maxCombo:1, comboTimer:0, kills:0, deflects:0, grazes:0,
-  wave:1, waveTimer:0, boss:null, squadSeq:0, squadAlive:{},
+  wave:1, waveTimer:0, bossClearTimer:0, boss:null, squadSeq:0, squadAlive:{},
   px:0, py:3.8, vx:0, vy:0,
   hull:100, shield:100, shieldDelay:0, boost:100, emp:0,
   missiles:4, misAcc:0, lockedTargets:[],
   rollT:0, rollDir:1, invulnT:0, fireCd:0, ocT:0, shake:0, slowT:0,
   obTimer:0.9, enTimer:1.4, ringTimer:2.2,
-  mouseSteer:false, autoFire:false, ptrDown:false, ptrX:0, ptrY:0,
+  mouseSteer:false, autoFire:false, ptrDown:false, touchSteer:false, ptrX:0, ptrY:0,
   upg:{fireMul:1,dmgMul:1,maxLocks:4,misRegen:0.42,shRegen:1,rollCost:32,deflectRad:2.45,empMul:1},
   obstacles:[], enemies:[], rings:[], pickups:[], popups:[]
 };
@@ -837,10 +837,31 @@ canvas.addEventListener('pointerdown',e=>{
   AUDIO.init();
   if(e.button===2){if(G.mode==='play')tryRoll(G.vx<-1?1:-1); return;}
   if(e.button===1){if(G.mode==='play')fireMissiles(); return;}
-  G.ptrDown=true; updatePtr(e);
+  if(!e.isPrimary||G.mode!=='play')return;
+  G.ptrDown=true;
+  G.touchSteer=e.pointerType==='touch';
+  updatePtr(e);
 });
-window.addEventListener('pointerup',()=>{G.ptrDown=false;});
-canvas.addEventListener('pointermove',e=>{updatePtr(e);});
+function releasePointer(){
+  G.ptrDown=false;
+  G.touchSteer=false;
+}
+function endPointer(e){
+  if(e.isPrimary)releasePointer();
+}
+window.addEventListener('pointerup',endPointer);
+window.addEventListener('pointercancel',endPointer);
+canvas.addEventListener('pointermove',e=>{if(e.isPrimary)updatePtr(e);});
+function resetInput(){
+  releasePointer();
+  for(const code of Object.keys(keys))delete keys[code];
+}
+window.addEventListener('blur',resetInput);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden)return;
+  resetInput();
+  if(G.mode==='play')openPauseOrGuide(false);
+});
 canvas.addEventListener('contextmenu',e=>e.preventDefault());
 
 $('diffRow').addEventListener('click',e=>{
@@ -967,7 +988,7 @@ function startGame(withTutorial){
   AUDIO.init();
   clearEntities();
   G.mode='play'; G.t=0; G.dist=0; G.score=0; G.combo=1; G.maxCombo=1; G.comboTimer=0;
-  G.kills=0; G.deflects=0; G.grazes=0; G.wave=1; G.waveTimer=0; G.squadSeq=0; G.squadAlive={};
+  G.kills=0; G.deflects=0; G.grazes=0; G.wave=1; G.waveTimer=0; G.bossClearTimer=0; G.squadSeq=0; G.squadAlive={};
   G.px=0; G.py=3.8; G.vx=0; G.vy=0;
   G.hull=100; G.shield=100; G.shieldDelay=0; G.boost=100; G.emp=30;
   G.upg={fireMul:1,dmgMul:1,maxLocks:4,misRegen:0.42,shRegen:1,rollCost:32,deflectRad:2.45,empMul:1};
@@ -1278,7 +1299,7 @@ function damageBoss(dmg,hitPos,label){
     scene.remove(bs.mesh); bs.ownMat.dispose(); G.boss=null;
     $('bossWrap').classList.remove('show');
     G.wave++; G.waveTimer=0;
-    openUpgradePicker();
+    G.bossClearTimer=1.1;
   }else{
     AUDIO.hit(); burst(hitPos,0xffd15c,5,8,0.65);
     if(label)addPopup(hitPos,label,'#ff79c6');
@@ -1331,11 +1352,40 @@ function resize(){
 window.addEventListener('resize',resize);
 resize();
 
+/* ================= OPTIONAL LAN CONTROLLERS ================= */
+let lanInputs={pilot:null,gunner:null};
+const lastLanActions={};
+async function pollLanInputs(){
+  try {
+    const response=await fetch('/inputs',{signal:AbortSignal.timeout(300)});
+    if(!response.ok)throw new Error('LAN host unavailable');
+    lanInputs=await response.json();
+    function consume(role,button,action){
+      const count=lanInputs[role]?.[button];
+      if(count===undefined)return;
+      const previous=lastLanActions[button];
+      lastLanActions[button]=count;
+      if(previous!==undefined&&count>previous&&G.mode==='play')action();
+    }
+    consume('pilot','roll',()=>tryRoll(G.vx<-1?1:-1));
+    consume('gunner','missile',fireMissiles);
+    consume('gunner','nova',tryEmp);
+  }catch{
+    lanInputs={pilot:null,gunner:null};
+  }
+  setTimeout(pollLanInputs,40);
+}
+if(location.protocol!=='file:'&&new URLSearchParams(location.search).has('lan'))pollLanInputs();
+
 /* ================= MAIN SIMULATION LOOP ================= */
 const projV=new THREE.Vector3();
 let lastTs=performance.now(), hudAcc=0;
 
 function stepFrame(rawDt,now){
+  if(G.mode==='play'&&G.bossClearTimer>0){
+    G.bossClearTimer=Math.max(0,G.bossClearTimer-rawDt);
+    if(G.bossClearTimer===0)openUpgradePicker();
+  }
   const paused=G.mode==='pause'||G.mode==='upgrade';
   if(G.slowT>0&&!paused)G.slowT=Math.max(0,G.slowT-rawDt);
   const dt=paused?0:rawDt*(G.slowT>0?0.35:1.0);
@@ -1442,7 +1492,9 @@ function stepFrame(rawDt,now){
     }
 
     /* Flight kinematics */
-    let ix=0, iy=0;
+    const pilot=lanInputs.pilot;
+    let ix=(pilot?.right?1:0)-(pilot?.left?1:0);
+    let iy=(pilot?.up?1:0)-(pilot?.down?1:0);
     if(keys['KeyA']||keys['ArrowLeft'])ix-=1;
     if(keys['KeyD']||keys['ArrowRight'])ix+=1;
     if(keys['KeyW']||keys['ArrowUp'])iy+=1;
@@ -1451,7 +1503,7 @@ function stepFrame(rawDt,now){
       const inv=1/(Math.hypot(ix,iy)||1);
       G.vx=lerp(G.vx,ix*inv*20,Math.min(1,dt*11));
       G.vy=lerp(G.vy,iy*inv*15,Math.min(1,dt*11));
-    }else if(G.mouseSteer||G.ptrDown){
+    }else if(G.mouseSteer||G.touchSteer){
       const tx=clamp(G.ptrX*10.5,-9.2,9.2), ty=clamp(4.6+G.ptrY*4.2,1.4,8.2);
       G.vx=lerp(G.vx,(tx-G.px)*9.5,Math.min(1,dt*12));
       G.vy=lerp(G.vy,(ty-G.py)*9.5,Math.min(1,dt*12));
@@ -1491,7 +1543,7 @@ function stepFrame(rawDt,now){
       spawnPart(G.px+rnd(-0.32,0.32),G.py-0.02,1.45,rnd(-0.5,0.5),rnd(-0.3,0.3),worldSpd*0.55,0.22,0.28,0.04,G.rollT>0?0x34f5a3:(fever?0xff3ea5:0x35e8ff),TEX.glow);
     }
 
-    if((keys['Space']||G.ptrDown||G.autoFire)&&G.fireCd<=0)fireLasers();
+    if((keys['Space']||G.ptrDown||G.autoFire||lanInputs.gunner?.fire)&&G.fireCd<=0)fireLasers();
 
     /* Standard Wave Spawners */
     if(G.tutStep===0){
@@ -1602,12 +1654,16 @@ function stepFrame(rawDt,now){
         takeDamage(en.type==='mine'?32:26);
         burst(m.position,en.baseCol,18,12,1.0); AUDIO.explode(false);
         en.alive=false;
-        if(en.squadId&&G.squadAlive[en.squadId]!==undefined)G.squadAlive[en.squadId]--;
+        if(en.squadId&&G.squadAlive[en.squadId]!==undefined){
+          if(--G.squadAlive[en.squadId]===0)delete G.squadAlive[en.squadId];
+        }
         scene.remove(m); if(en.ownMat)en.ownMat.dispose(); G.enemies.splice(i,1); continue;
       }
       if(m.position.z>18){
         en.alive=false;
-        if(en.squadId&&G.squadAlive[en.squadId]!==undefined)G.squadAlive[en.squadId]--;
+        if(en.squadId&&G.squadAlive[en.squadId]!==undefined){
+          if(--G.squadAlive[en.squadId]===0)delete G.squadAlive[en.squadId];
+        }
         scene.remove(m); if(en.ownMat)en.ownMat.dispose(); G.enemies.splice(i,1);
       }
     }
