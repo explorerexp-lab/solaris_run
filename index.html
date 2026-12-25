@@ -133,6 +133,10 @@ body.nocrt #scanlines{opacity:0}
 #mobBtns{display:none;position:fixed;right:14px;bottom:118px;flex-direction:column;gap:8px;z-index:7}
 #mobBtns .btn{padding:11px 16px;font-size:12px;font-weight:800}
 @media (max-width:860px){#botRight .keys{display:none}#botLeft{width:210px;padding:9px 11px}#mobBtns{display:flex}.upgGrid{grid-template-columns:1fr}.kgrid{grid-template-columns:1fr}}
+#missionHud{position:fixed;top:86px;left:12px;z-index:5;padding:7px 10px;max-width:min(340px,calc(100vw - 24px));font-size:12px;pointer-events:none}
+#missionGoal{color:#77f7e4;font-weight:700}
+#missionSelect,#missionLoadout{background:#20132d;color:#fff;border:1px solid #77599b;padding:6px}
+@media(max-width:860px){#missionHud{top:104px;font-size:11px}}
 </style>
 </head>
 <body>
@@ -159,6 +163,8 @@ body.nocrt #scanlines{opacity:0}
     <button class="btn gold" id="pauseBtn" type="button">Pause / Guide</button>
   </div>
 </div>
+
+<div id="missionHud" class="panel" hidden></div>
 
 <div id="tutBar" class="panel">
   <div class="tutTop">
@@ -216,11 +222,32 @@ body.nocrt #scanlines{opacity:0}
       <button class="btn" data-d="2" type="button">Hyperdrive (Hard)</button>
     </div>
     <div class="actRow">
-      <button class="btn primary" id="playBtn" type="button">LAUNCH SORTIE</button>
+      <button class="btn primary" id="campaignBtn" type="button">STORY CAMPAIGN</button>
+      <button class="btn" id="playBtn" type="button">ENDLESS ARCADE</button>
       <button class="btn gold" id="openManualBtn" type="button">How To Play</button>
       <button class="btn" id="startTutBtn" type="button">Flight Training</button>
     </div>
-    <p style="margin:12px 0 0;font-size:11px;color:var(--tx2)">First-time pilots automatically start with a quick 20-second interactive flight briefing (skippable anytime).</p>
+    <p style="margin:12px 0 0;font-size:11px;color:var(--tx2)">First-time Arcade pilots begin with interactive flight training. You can skip it or launch training on its own.</p>
+  </div>
+
+  <div class="panel card" id="cardMission" style="display:none">
+    <div class="tagLine" id="missionChapter"></div>
+    <h1 id="missionTitle"></h1>
+    <p class="sub" id="missionStory"></p>
+    <p id="missionGoal"></p>
+    <p id="missionLoadoutRow" hidden><label for="missionLoadout">Refit</label>
+      <select id="missionLoadout">
+        <option value="">Keep current loadout</option>
+        <option value="damage">Focused lasers · +12% damage</option>
+        <option value="shield">Shield capacitor · +20% recharge</option>
+        <option value="missiles">Missile rack · +1 lock</option>
+      </select></p>
+    <p><label for="missionSelect">Start at</label>
+      <select id="missionSelect"></select></p>
+    <div class="actRow">
+      <button class="btn primary" id="missionLaunch" type="button">LAUNCH MISSION</button>
+      <button class="btn" id="missionBack" type="button">TITLE SCREEN</button>
+    </div>
   </div>
 
   <!-- PAUSE & FLIGHT MANUAL SCREEN -->
@@ -237,6 +264,7 @@ body.nocrt #scanlines{opacity:0}
       <button class="btn primary" id="resumeBtn" type="button">RESUME FLIGHT</button>
       <button class="btn gold" id="replayTutBtn" type="button">Replay Training</button>
       <button class="btn" id="restartBtn" type="button">Restart Run</button>
+      <button class="btn" id="pauseTitleBtn" type="button">Title Screen</button>
     </div>
   </div>
 
@@ -262,6 +290,7 @@ body.nocrt #scanlines{opacity:0}
     </div>
     <div class="actRow">
       <button class="btn primary" id="retryBtn" type="button">PLAY AGAIN</button>
+      <button class="btn" id="overTitleBtn" type="button">Title Screen</button>
       <button class="btn gold" id="overManualBtn" type="button">How To Play</button>
     </div>
   </div>
@@ -640,6 +669,7 @@ const SHARED={
   capGeo:new THREE.BoxGeometry(0.65,0.65,0.65),
   ringGeo:new THREE.TorusGeometry(2.3,0.15,10,28),
   ringMat:new THREE.MeshBasicMaterial({color:0x34f5a3}),
+  relayMat:new THREE.MeshBasicMaterial({color:0x38bfff}),
   ringGoldMat:new THREE.MeshBasicMaterial({color:0xffd15c}),
   ringInGeo:new THREE.TorusGeometry(1.82,0.05,6,24),
   ringInMat:new THREE.MeshBasicMaterial({color:0x9affd4,transparent:true,opacity:0.75}),
@@ -784,10 +814,10 @@ function openPauseOrGuide(fromMenu){
   $('pauseSub').textContent=fromMenu?'Solaris Run \'89 Pilot Briefing':'Vector Lock Engaged — Read Guide Anytime';
   $('resumeBtn').textContent=fromMenu?'BACK TO TITLE':'RESUME FLIGHT';
   $('restartBtn').style.display=fromMenu?'none':'';
+  $('pauseTitleBtn').style.display=fromMenu?'none':'';
   renderManual(activeTab);
   $('cardStart').style.display='none'; $('cardOver').style.display='none'; $('cardUpgrade').style.display='none';
-  $('cardPause').style.display='block';
-  $('overlay').classList.remove('hide');
+  showOnlyCard('cardPause');
 }
 
 function closePauseOrGuide(){
@@ -814,7 +844,7 @@ window.addEventListener('keydown',e=>{
     }
   }
   keys[e.code]=true;
-  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(e.code))e.preventDefault();
+  if(G.mode==='play'&&(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)||(e.code==='Tab'&&G.tutStep>0)))e.preventDefault();
   if(e.code==='Tab'&&G.mode==='play'&&G.tutStep>0){finishTutorial(true); return;}
   if(e.code==='KeyP'||e.code==='Escape'){
     if(G.mode==='play')openPauseOrGuide(false);
@@ -870,13 +900,19 @@ $('diffRow').addEventListener('click',e=>{
   for(const ch of $('diffRow').children)ch.classList.toggle('on',ch===b);
 });
 $('playBtn').onclick=()=>startGame(!G.tutDone);
+$('campaignBtn').onclick=()=>showCampaignMenu();
+$('missionBack').onclick=()=>showTitle();
+$('missionLaunch').onclick=()=>launchMission();
+$('missionSelect').onchange=event=>showCampaignMenu(Number(event.target.value));
 $('startTutBtn').onclick=()=>startGame(true);
 $('openManualBtn').onclick=()=>openPauseOrGuide(true);
 $('overManualBtn').onclick=()=>openPauseOrGuide(true);
-$('retryBtn').onclick=()=>startGame(false);
+$('retryBtn').onclick=()=>restartSortie();
+$('pauseTitleBtn').onclick=()=>showTitle();
+$('overTitleBtn').onclick=()=>showTitle();
 $('resumeBtn').onclick=()=>closePauseOrGuide();
 $('replayTutBtn').onclick=()=>{closePauseOrGuide(); startGame(true);};
-$('restartBtn').onclick=()=>{G.prevMode='play'; closePauseOrGuide(); startGame(false);};
+$('restartBtn').onclick=()=>restartSortie();
 $('pauseBtn').onclick=()=>{
   if(G.mode==='play')openPauseOrGuide(false);
   else if(G.mode==='pause')closePauseOrGuide();
@@ -962,8 +998,7 @@ function openUpgradePicker(){
     $('upgGrid').appendChild(btn);
   }
   $('cardStart').style.display='none'; $('cardPause').style.display='none'; $('cardOver').style.display='none';
-  $('cardUpgrade').style.display='block';
-  $('overlay').classList.remove('hide');
+  showOnlyCard('cardUpgrade');
 }
 
 /* ================= ENTITY LIFECYCLE ================= */
@@ -984,7 +1019,144 @@ function clearEntities(){
   $('popups').innerHTML=''; G.popups.length=0;
 }
 
-function startGame(withTutorial){
+const MISSIONS=[
+  {title:'Dead Air', goal:'Stay airborne for 24 seconds', kind:'time', target:24,
+    story:'The coastal city of Meridian has gone dark. A maintenance dispatcher named Mara Voss catches your call sign on an emergency band. “The grid locked us out at sunset. Keep your transponder alive long enough for me to trace the signal.”'},
+  {title:'Ghost Relay', goal:'Fly through four blue relay gates', kind:'relay', target:4,
+    story:'The outage is deliberate. The city’s grid controller, Helios, sealed the evacuation corridor to protect a power reserve nobody can reach. Mara can reopen it if you bring her a route through the old relay network.'},
+  {title:'Last Train Out', goal:'Destroy ten patrol craft', kind:'kills', target:10,
+    story:'The relay data gets an evacuation train moving. Helios sends its patrol craft down the corridor to stop it. Draw their fire above the tracks and clear a path before the train reaches the coast.'},
+  {title:'The Quiet Engine', goal:'Destroy the Gatekeeper Sentinel', kind:'boss', tier:1, target:1,
+    story:'The train reaches the last floodgate. Helios has stationed the Gatekeeper inside its control tower. Take out the Sentinel and Mara can lift the gate from the maintenance deck.'},
+  {title:'Return the Dawn', goal:'Defeat the Helios Core', kind:'boss', tier:3, target:1,
+    story:'Everyone is across, but Meridian is still dark. Mara finds one command the city can send without Helios: release the reserve. Fly into the solar plant and hold the core’s attention while she sends it.'},
+];
+const CLEAR_REPORTS=[
+  'Mara traced the blackout to the solar plant. The emergency band is yours.',
+  'The recovered routes gave the evacuation crew a way through the city.',
+  'The train made the coast. One floodgate still stands between the evacuees and open water.',
+  'The floodgate is open and the train is safe. The city lights are still out.',
+];
+let campaign=null;
+let unlockedMission=Math.max(0,Math.min(MISSIONS.length-1,Math.trunc(Number(loadLS('solaris_campaign_unlock',0)))||0));
+
+function showOnlyCard(id){
+  for(const card of $('overlay').querySelectorAll('.card'))card.style.display=card.id===id?'block':'none';
+  $('overlay').classList.remove('hide');
+}
+function showTitle(){
+  clearEntities();
+  campaign=null;
+  G.mode='menu';
+  setTutStep(0);
+  resetInput();
+  $('missionHud').hidden=true;
+  showOnlyCard('cardStart');
+}
+function showCampaignMenu(index=unlockedMission){
+  campaign={index,selecting:true};
+  showMissionCard();
+}
+function showMissionCard(report=''){
+  const {index,selecting}=campaign;
+  const mission=MISSIONS[index];
+  G.mode='briefing';
+  $('missionHud').hidden=true;
+  $('missionChapter').textContent='MERIDIAN BLACKOUT / '+(index+1)+' OF '+MISSIONS.length;
+  $('missionTitle').textContent=mission.title;
+  $('missionStory').textContent=(report?report+' ':'')+mission.story;
+  $('missionGoal').textContent=mission.goal;
+  $('missionLoadoutRow').hidden=selecting;
+  $('missionLoadout').value='';
+  const choice=$('missionSelect');
+  choice.parentElement.hidden=!selecting;
+  if(selecting){
+    choice.replaceChildren(...MISSIONS.slice(0,unlockedMission+1).map(({title},i)=>new Option(title,i)));
+    choice.value=index;
+  }
+  $('missionLaunch').hidden=false;
+  showOnlyCard('cardMission');
+  $('missionLaunch').focus();
+}
+function launchMission(){
+  if(G.mode!=='briefing'||!campaign)return;
+  const index=campaign.index;
+  if(campaign.selecting){
+    startGame(false,index);
+  }else{
+    const refit=$('missionLoadout').value;
+    if(refit==='damage')G.upg.dmgMul*=1.12;
+    if(refit==='shield')G.upg.shRegen*=1.2;
+    if(refit==='missiles')G.upg.maxLocks++;
+    beginMission(index);
+  }
+}
+function restartSortie(){
+  startGame(false,campaign?.index);
+}
+function beginMission(index){
+  clearEntities();
+  campaign={index,selecting:false,elapsed:0,gateTimer:0,relays:0,killStart:G.kills};
+  G.mode='play';
+  G.wave=index+1;
+  G.squadAlive={};
+  G.bossClearTimer=0;
+  G.px=0; G.py=3.8; G.vx=0; G.vy=0;
+  G.hull=100; G.shield=100; G.boost=100;
+  G.missiles=G.upg.maxLocks; G.invulnT=0;
+  G.obTimer=1.3; G.enTimer=1.7; G.ringTimer=3;
+  $('overlay').classList.add('hide');
+  resetInput();
+  const mission=MISSIONS[index];
+  if(mission.kind==='boss')spawnBoss(mission.tier);
+  else{showBanner(G.wave,false); AUDIO.wave(false);}
+  syncHud();
+}
+function advanceMission(){
+  const {index}=campaign;
+  clearEntities();
+  if(index===MISSIONS.length-1){
+    G.mode='victory';
+    const best=Math.max(Math.floor(G.score),Number(loadLS('solaris_campaign_best',0))||0);
+    saveLS('solaris_campaign_best',best);
+    $('missionHud').hidden=true;
+    $('missionChapter').textContent='CAMPAIGN COMPLETE';
+    $('missionTitle').textContent='Meridian Lives';
+    $('missionStory').textContent='Mara releases the reserve. Lights come on one block at a time, starting at the station. “They’re asking who flew the corridor,” she says. You turn the interceptor toward the dawn.';
+    $('missionGoal').textContent='Score '+Math.floor(G.score).toLocaleString()+'  /  Best '+best.toLocaleString();
+    $('missionLaunch').hidden=true;
+    $('missionLoadoutRow').hidden=true;
+    $('missionSelect').parentElement.hidden=true;
+    showOnlyCard('cardMission');
+    $('missionBack').focus();
+    return;
+  }
+  unlockedMission=Math.max(unlockedMission,index+1);
+  saveLS('solaris_campaign_unlock',unlockedMission);
+  campaign.index++;
+  showMissionCard(CLEAR_REPORTS[index]);
+}
+function updateCampaign(dt){
+  const mission=MISSIONS[campaign.index];
+  campaign.elapsed+=dt;
+  if(mission.kind==='relay'){
+    campaign.gateTimer-=dt;
+    if(campaign.gateTimer<=0){
+      campaign.gateTimer=3.3;
+      const x=[0,-4,4,0][Math.floor(campaign.elapsed/3.3)%4];
+      spawnRing(x,4.2,-150,false,true);
+      const gate=G.rings.at(-1);
+      gate.inner.scale.setScalar(1.4);
+      addPopup(gate.mesh.position,'RELAY GATE','#77f7e4');
+    }
+  }
+  const done=mission.kind==='time'&&campaign.elapsed>=mission.target
+    ||mission.kind==='kills'&&G.kills-campaign.killStart>=mission.target
+    ||mission.kind==='relay'&&campaign.relays>=mission.target;
+  if(done)advanceMission();
+}
+
+function startGame(withTutorial,missionIndex){
   AUDIO.init();
   clearEntities();
   G.mode='play'; G.t=0; G.dist=0; G.score=0; G.combo=1; G.maxCombo=1; G.comboTimer=0;
@@ -996,6 +1168,12 @@ function startGame(withTutorial){
   G.rollT=0; G.invulnT=0; G.fireCd=0; G.ocT=0; G.shake=0; G.slowT=0;
   G.obTimer=0.9; G.enTimer=1.3; G.ringTimer=2.0;
   $('overlay').classList.add('hide');
+  if(missionIndex!==undefined){
+    setTutStep(0);
+    beginMission(missionIndex);
+    return;
+  }
+  campaign=null;
   if(withTutorial){
     setTutStep(1);
     AUDIO.wave(false);
@@ -1014,18 +1192,18 @@ function gameOver(){
   burst(V3(G.px,G.py,0),0xff3b5c,48,20,1.7);
   spawnShockwave(V3(G.px,G.py,0),0xff3b5c,16,0.55,0);
   G.shake=1.2;
-  if(G.score>G.best){G.best=Math.floor(G.score); saveLS('solaris_run89_hi',G.best);}
+  if(!campaign&&G.score>G.best){G.best=Math.floor(G.score); saveLS('solaris_run89_hi',G.best);}
   $('vBest').textContent=G.best.toLocaleString();
-  $('overSub').textContent='Interceptor lost on Wave '+G.wave+' ('+DIFFS[diffIdx].name+')';
+  $('overSub').textContent='Interceptor lost on '+(campaign?MISSIONS[campaign.index].title:'Wave '+G.wave)+' ('+DIFFS[diffIdx].name+')';
   $('goScore').textContent=Math.floor(G.score).toLocaleString();
-  $('goBest').textContent=G.best.toLocaleString();
+  $('goBest').textContent=campaign?(Number(loadLS('solaris_campaign_best',0))||0).toLocaleString():G.best.toLocaleString();
   $('goKills').textContent=G.kills;
   $('goDeflects').textContent=G.deflects;
   $('goGrazes').textContent=G.grazes;
   $('goCombo').textContent='x'+G.maxCombo;
   $('cardStart').style.display='none'; $('cardPause').style.display='none'; $('cardUpgrade').style.display='none';
-  $('cardOver').style.display='block';
-  $('overlay').classList.remove('hide');
+  $('missionHud').hidden=true;
+  showOnlyCard('cardOver');
 }
 
 function addScore(pts,pos,label,col){
@@ -1156,13 +1334,13 @@ function spawnObstacle(){
   }
 }
 
-function spawnRing(cx,cy,cz,gold){
+function spawnRing(cx,cy,cz,gold,missionRelay=false){
   const g=new THREE.Group();
-  g.add(new THREE.Mesh(SHARED.ringGeo,gold?SHARED.ringGoldMat:SHARED.ringMat));
+  g.add(new THREE.Mesh(SHARED.ringGeo,missionRelay?SHARED.relayMat:gold?SHARED.ringGoldMat:SHARED.ringMat));
   const inner=new THREE.Mesh(SHARED.ringInGeo,SHARED.ringInMat); g.add(inner);
   const x=cx!==undefined?cx:rnd(-7.2,7.2), y=cy!==undefined?cy:rnd(2.6,6.8), z=cz!==undefined?cz:-185;
   g.position.set(x,y,z); scene.add(g);
-  G.rings.push({mesh:g,inner,x,y,hit:false,gold:!!gold});
+  G.rings.push({mesh:g,inner,x,y,hit:false,gold:!!gold,missionRelay});
 }
 
 function spawnRingChain(){
@@ -1267,8 +1445,7 @@ function destroyEnemy(idx,label,col,fromBlast){
   }
 }
 
-function spawnBoss(){
-  const tier=Math.max(1,Math.floor(G.wave/3));
+function spawnBoss(tier=Math.max(1,Math.floor(G.wave/3))){
   const maxHp=46+tier*20;
   const g=new THREE.Group();
   const mat=new THREE.MeshStandardMaterial({color:0x220c2c,emissive:0xff3ea5,emissiveIntensity:0.85,metalness:0.8,roughness:0.2});
@@ -1278,7 +1455,7 @@ function spawnBoss(){
   const glow=new THREE.Sprite(SHARED.bossGlowMat); glow.scale.set(11,11,1); g.add(glow);
   g.position.set(0,5.2,-175); scene.add(g);
   G.boss={mesh:g,ownMat:mat,core,r1,r2,hp:maxHp,maxHp,phase:0,fireT:1.4,flash:0,tier,alive:true};
-  $('bossName').textContent='CORE SENTINEL MK-'+tier;
+  $('bossName').textContent=campaign?campaign.index===MISSIONS.length-1?'HELIOS CORE':'GATEKEEPER SENTINEL':'CORE SENTINEL MK-'+tier;
   $('bossWrap').classList.add('show');
   showBanner(G.wave,true); AUDIO.wave(true);
 }
@@ -1298,7 +1475,8 @@ function damageBoss(dmg,hitPos,label){
     addScore(2500+bs.tier*500,p,'SENTINEL DESTROYED!','#ffd15c');
     scene.remove(bs.mesh); bs.ownMat.dispose(); G.boss=null;
     $('bossWrap').classList.remove('show');
-    G.wave++; G.waveTimer=0;
+    if(!campaign)G.wave++;
+    G.waveTimer=0;
     G.bossClearTimer=1.1;
   }else{
     AUDIO.hit(); burst(hitPos,0xffd15c,5,8,0.65);
@@ -1317,7 +1495,20 @@ function fireFrom(pos,shots,spd){
 }
 
 function syncHud(){
+  const missionHud=$('missionHud');
+  missionHud.hidden=!campaign||G.mode!=='play';
+  if(!missionHud.hidden){
+    const mission=MISSIONS[campaign.index];
+    const progress={
+      time:Math.ceil(Math.max(0,mission.target-campaign.elapsed))+'s remaining',
+      relay:campaign.relays+' / '+mission.target+' relay gates',
+      kills:Math.min(mission.target,G.kills-campaign.killStart)+' / '+mission.target+' patrol craft',
+      boss:mission.goal,
+    };
+    missionHud.textContent=mission.title+' • '+progress[mission.kind];
+  }
   $('vScore').textContent=Math.floor(G.score).toLocaleString();
+  $('vBest').textContent=(campaign?(Number(loadLS('solaris_campaign_best',0))||0):G.best).toLocaleString();
   $('vCombo').textContent='x'+G.combo;
   $('vCombo').classList.toggle('fever',G.combo>=6);
   $('vWave').textContent=G.tutStep>0?'TRN':G.wave;
@@ -1384,9 +1575,12 @@ let lastTs=performance.now(), hudAcc=0;
 function stepFrame(rawDt,now){
   if(G.mode==='play'&&G.bossClearTimer>0){
     G.bossClearTimer=Math.max(0,G.bossClearTimer-rawDt);
-    if(G.bossClearTimer===0)openUpgradePicker();
+    if(G.bossClearTimer===0){
+      if(campaign)advanceMission();
+      else openUpgradePicker();
+    }
   }
-  const paused=G.mode==='pause'||G.mode==='upgrade';
+  const paused=['pause','upgrade','briefing','victory'].includes(G.mode);
   if(G.slowT>0&&!paused)G.slowT=Math.max(0,G.slowT-rawDt);
   const dt=paused?0:rawDt*(G.slowT>0?0.35:1.0);
 
@@ -1395,7 +1589,8 @@ function stepFrame(rawDt,now){
   const fever=G.combo>=6;
   const rollMul=G.rollT>0?1.72:1.0;
   const baseSpeed=G.tutStep>0?38:(diff.baseSpd+(G.wave-1)*4.8+(fever?8:0));
-  const worldSpd=active?baseSpeed*rollMul:(G.mode==='menu'?34:0);
+  const pace=campaign&&MISSIONS[campaign.index].kind==='relay'?0.85:1;
+  const worldSpd=active?baseSpeed*rollMul*pace:(G.mode==='menu'?34:0);
 
   AUDIO.tickMusic(rawDt,active,fever);
 
@@ -1469,6 +1664,9 @@ function stepFrame(rawDt,now){
           if(!anyBolt)G.tutSpawned=false;
         }
       }
+    }else if(campaign){
+      updateCampaign(dt);
+      if(G.mode!=='play')return;
     }else if(!G.boss){
       G.waveTimer+=dt;
       if(G.waveTimer>=26){
@@ -1546,14 +1744,15 @@ function stepFrame(rawDt,now){
     if((keys['Space']||G.ptrDown||G.autoFire||lanInputs.gunner?.fire)&&G.fireCd<=0)fireLasers();
 
     /* Standard Wave Spawners */
-    if(G.tutStep===0){
+    if(G.tutStep===0&&G.bossClearTimer===0){
       if(!G.boss){
         G.obTimer-=dt; if(G.obTimer<=0){spawnObstacle(); G.obTimer=Math.max(0.45,(1.25-G.wave*0.07)*diff.spawnRate)*rnd(0.75,1.25);}
         G.enTimer-=dt; if(G.enTimer<=0){spawnEnemyWave(); G.enTimer=Math.max(0.85,(2.35-G.wave*0.12)*diff.spawnRate)*rnd(0.75,1.3);}
       }else{
         G.enTimer-=dt; if(G.enTimer<=0&&G.enemies.length<2){makeEnemyEntity('scout',rnd(-7,7),rnd(2.6,7.0),-175,0); G.enTimer=4.2;}
       }
-      G.ringTimer-=dt; if(G.ringTimer<=0){spawnRingChain(); G.ringTimer=rnd(4.0,6.4);}
+      if(campaign&&MISSIONS[campaign.index].kind==='relay')G.ringTimer=3;
+      else{G.ringTimer-=dt; if(G.ringTimer<=0){spawnRingChain(); G.ringTimer=rnd(4.0,6.4);}}
     }
 
     /* Update Pooled Player Lasers */
@@ -1729,11 +1928,12 @@ function stepFrame(rawDt,now){
       const r=G.rings[i]; r.mesh.position.z+=worldSpd*dt; r.inner.rotation.z+=dt*3.8;
       if(!r.hit&&Math.abs(r.mesh.position.z)<2.0&&Math.hypot(G.px-r.x,G.py-r.y)<2.65){
         r.hit=true; AUDIO.ring(); bumpCombo();
+        if(campaign&&r.missionRelay)campaign.relays++;
         G.shield=Math.min(100,G.shield+(r.gold?30:18));
         G.boost=Math.min(100,G.boost+(r.gold?45:28));
         G.emp=Math.min(100,G.emp+(r.gold?24:16)*G.upg.empMul);
         if(r.gold)G.missiles=G.upg.maxLocks;
-        addScore(r.gold?500:250,r.mesh.position,r.gold?'TURBO CHAIN!':'BOOST RING',r.gold?'#ffd15c':'#34f5a3');
+        addScore(r.gold?500:250,r.mesh.position,r.missionRelay?'RELAY ACQUIRED':r.gold?'TURBO CHAIN!':'BOOST RING',r.gold?'#ffd15c':'#34f5a3');
         burst(r.mesh.position,r.gold?0xffd15c:0x34f5a3,16,11,0.95);
         flashVig(r.gold?'rgba(255,209,92,0.26)':'rgba(52,245,163,0.24)',0.2);
         if(G.tutStep===2){G.tutProg=1; AUDIO.tutOk(); setTutStep(3);}
